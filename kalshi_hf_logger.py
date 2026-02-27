@@ -37,43 +37,65 @@ except ImportError:
 KALSHI_API = "https://api.elections.kalshi.com/trade-api/v2"
 SERIES_TICKER = "KXBTC15M"
 
-# Binance is faster than Kraken
-BINANCE_API = "https://api.binance.us/api/v3"
-
-
-def get_btc_price_binance():
-    """Get BTC price from Binance (fastest, ~50ms)"""
+# Multiple BTC price sources for redundancy
+def get_btc_price_binance_global():
+    """Get BTC price from Binance Global (works worldwide)"""
     try:
         resp = requests.get(
-            f"{BINANCE_API}/ticker/price",
+            "https://api.binance.com/api/v3/ticker/price",
             params={"symbol": "BTCUSDT"},
             timeout=2
         )
         resp.raise_for_status()
         return float(resp.json()['price'])
     except Exception as e:
+        print(f"Binance error: {e}")
+        return None
+
+
+def get_btc_price_coinbase():
+    """Get BTC price from Coinbase"""
+    try:
+        resp = requests.get(
+            "https://api.coinbase.com/v2/prices/BTC-USD/spot",
+            timeout=2
+        )
+        resp.raise_for_status()
+        return float(resp.json()['data']['amount'])
+    except Exception as e:
+        print(f"Coinbase error: {e}")
         return None
 
 
 def get_btc_price_kraken():
-    """Fallback: Get BTC price from Kraken"""
+    """Get BTC price from Kraken"""
     try:
         resp = requests.get(
             "https://api.kraken.com/0/public/Ticker",
             params={"pair": "XBTUSD"},
-            timeout=3
+            timeout=2
         )
         resp.raise_for_status()
         return float(resp.json()['result']['XXBTZUSD']['c'][0])
-    except:
+    except Exception as e:
+        print(f"Kraken error: {e}")
         return None
 
 
 def get_btc_price():
-    """Try Binance first, fallback to Kraken"""
-    price = get_btc_price_binance()
-    if price is None:
-        price = get_btc_price_kraken()
+    """Try multiple sources for BTC price"""
+    # Try Binance Global first (fastest, most liquid)
+    price = get_btc_price_binance_global()
+    if price:
+        return price
+
+    # Fallback to Coinbase
+    price = get_btc_price_coinbase()
+    if price:
+        return price
+
+    # Last resort: Kraken
+    price = get_btc_price_kraken()
     return price
 
 
@@ -88,8 +110,8 @@ class GoogleSheetsHFLogger:
         self.summary_sheet = None
         self.batch_queue = deque(maxlen=1000)
         self.last_flush = time.time()
-        self.FLUSH_INTERVAL = 5  # Flush every 5 seconds
-        self.BATCH_SIZE = 50  # Max rows per flush
+        self.FLUSH_INTERVAL = 2  # Flush every 2 seconds for near real-time
+        self.BATCH_SIZE = 10  # Smaller batches for faster updates
         self._connect()
 
     def _connect(self):
@@ -442,7 +464,8 @@ def run():
 
                 log(f"\n{'='*50}")
                 log(f"🆕 NEW WINDOW: {ticker}")
-                log(f"   Strike: ${strike:,.2f} | BTC: ${btc_price:,.2f}")
+                btc_str = f"${btc_price:,.2f}" if btc_price else "UNAVAILABLE"
+                log(f"   Strike: ${strike:,.2f} | BTC: {btc_str}")
                 log(f"{'='*50}")
 
                 last_ticker = ticker
@@ -487,12 +510,14 @@ def run():
                 no = details.get('no_ask', 0)
                 mins = secs_left / 60
 
-                above_below = "⬆️" if btc_price and btc_price > strike else "⬇️"
-                diff = abs(btc_price - strike) if btc_price else 0
-
                 # Log every 10 ticks or at key moments
                 if ticks_this_window % 10 == 0 or secs_left < 60 or mins > 14:
-                    log(f"{mins:.1f}m | YES:{yes:2d}c NO:{no:2d}c | BTC: ${btc_price:,.2f} {above_below} (${diff:,.2f}) | Ticks: {ticks_this_window}")
+                    if btc_price:
+                        above_below = "⬆️" if btc_price > strike else "⬇️"
+                        diff = abs(btc_price - strike)
+                        log(f"{mins:.1f}m | YES:{yes:2d}c NO:{no:2d}c | BTC: ${btc_price:,.2f} {above_below} (${diff:,.2f}) | Ticks: {ticks_this_window}")
+                    else:
+                        log(f"{mins:.1f}m | YES:{yes:2d}c NO:{no:2d}c | BTC: UNAVAILABLE | Ticks: {ticks_this_window}")
 
             # Calculate sleep to maintain ~1 second intervals
             elapsed = time.time() - loop_start
