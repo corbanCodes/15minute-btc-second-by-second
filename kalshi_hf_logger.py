@@ -37,38 +37,9 @@ except ImportError:
 KALSHI_API = "https://api.elections.kalshi.com/trade-api/v2"
 SERIES_TICKER = "KXBTC15M"
 
-# Multiple BTC price sources for redundancy
-def get_btc_price_binance_global():
-    """Get BTC price from Binance Global (works worldwide)"""
-    try:
-        resp = requests.get(
-            "https://api.binance.com/api/v3/ticker/price",
-            params={"symbol": "BTCUSDT"},
-            timeout=2
-        )
-        resp.raise_for_status()
-        return float(resp.json()['price'])
-    except Exception as e:
-        print(f"Binance error: {e}")
-        return None
-
-
-def get_btc_price_coinbase():
-    """Get BTC price from Coinbase"""
-    try:
-        resp = requests.get(
-            "https://api.coinbase.com/v2/prices/BTC-USD/spot",
-            timeout=2
-        )
-        resp.raise_for_status()
-        return float(resp.json()['data']['amount'])
-    except Exception as e:
-        print(f"Coinbase error: {e}")
-        return None
-
-
+# BTC price sources - Kraken primary (proven reliable), Coinbase backup
 def get_btc_price_kraken():
-    """Get BTC price from Kraken"""
+    """Get BTC price from Kraken (primary - reliable, no geo-blocks)"""
     try:
         resp = requests.get(
             "https://api.kraken.com/0/public/Ticker",
@@ -77,26 +48,29 @@ def get_btc_price_kraken():
         )
         resp.raise_for_status()
         return float(resp.json()['result']['XXBTZUSD']['c'][0])
-    except Exception as e:
-        print(f"Kraken error: {e}")
+    except:
+        return None
+
+
+def get_btc_price_coinbase():
+    """Get BTC price from Coinbase (backup)"""
+    try:
+        resp = requests.get(
+            "https://api.coinbase.com/v2/prices/BTC-USD/spot",
+            timeout=2
+        )
+        resp.raise_for_status()
+        return float(resp.json()['data']['amount'])
+    except:
         return None
 
 
 def get_btc_price():
-    """Try multiple sources for BTC price"""
-    # Try Binance Global first (fastest, most liquid)
-    price = get_btc_price_binance_global()
-    if price:
-        return price
-
-    # Fallback to Coinbase
-    price = get_btc_price_coinbase()
-    if price:
-        return price
-
-    # Last resort: Kraken
+    """Get BTC price - Kraken first, Coinbase backup"""
     price = get_btc_price_kraken()
-    return price
+    if price:
+        return price
+    return get_btc_price_coinbase()
 
 
 class GoogleSheetsHFLogger:
